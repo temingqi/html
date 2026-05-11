@@ -143,9 +143,9 @@ input {
 
 .dashboard-screen {
   display: grid;
-  grid-template-columns: 330px minmax(390px, 1fr) 420px;
-  grid-template-rows: 72px 1fr 28px;
-  column-gap: 18px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-rows: 72px minmax(0, 1fr) 28px;
+  column-gap: 20px;
   padding: 10px 24px 14px;
 }
 
@@ -165,7 +165,7 @@ input {
   border: 1px solid rgba(132, 210, 255, 0.72);
   border-radius: 24px;
   color: #bfeeff;
-  font-size: 18px;
+  font-size: 19px;
   font-weight: 500;
   background: linear-gradient(180deg, rgba(38, 91, 161, 0.58), rgba(16, 48, 105, 0.65));
   box-shadow:
@@ -178,26 +178,34 @@ input {
   right: 28px;
   top: 21px;
   color: #66f3cb;
-  font-size: 14px;
+  font-size: 15px;
 }
 
 .title-rail {
   position: absolute;
   top: 0;
-  width: 720px;
+  left: 0;
+  right: 0;
+  width: auto;
   height: 4px;
-  background: linear-gradient(90deg, transparent, #38dfff, transparent);
+  background: linear-gradient(90deg, #0a1d45, #38dfff 18%, #38dfff 82%, #0a1d45);
 }
 
 .left-column {
   display: grid;
-  align-content: center;
+  grid-template-rows: repeat(3, 1fr);
+  align-content: start;
   gap: 18px;
-  padding-bottom: 10px;
+  height: min(76vh, 720px);
+  padding-top: 11vh;
+  width: 100%;
+  min-height: 0;
 }
 
 .trend-panel {
-  height: 142px;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
   border: 1px solid rgba(0, 151, 255, 0.68);
   border-radius: 8px;
   padding: 12px 14px 10px;
@@ -232,12 +240,14 @@ input {
 }
 
 .trend-plot {
+  height: calc(100% - 28px);
   margin-top: 10px;
 }
 
 .trend-plot svg {
   width: 100%;
-  height: 78px;
+  height: calc(100% - 20px);
+  min-height: 72px;
   overflow: visible;
 }
 
@@ -262,21 +272,25 @@ input {
 
 .center-stage {
   display: grid;
-  grid-template-rows: 250px auto auto;
-  align-content: center;
+  grid-template-rows: minmax(260px, 34vh) 108px 108px;
+  align-content: start;
   gap: 13px;
   min-width: 0;
+  min-height: 0;
+  padding-top: 11vh;
 }
 
 .furnace-frame {
   display: grid;
   place-items: center;
   min-height: 0;
+  width: 100%;
 }
 
 .furnace-frame img {
-  width: min(72%, 430px);
-  max-height: 250px;
+  width: min(112%, 620px);
+  height: 100%;
+  max-height: 380px;
   object-fit: contain;
   filter: drop-shadow(0 0 20px rgba(58, 215, 255, 0.22));
 }
@@ -284,17 +298,19 @@ input {
 .metric-group p {
   margin: 0 0 8px;
   color: #7edfff;
-  font-size: 13px;
+  font-size: 14px;
 }
 
 .metric-row {
   display: grid;
-  grid-template-columns: repeat(3, minmax(112px, 1fr));
-  gap: 16px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  height: calc(100% - 24px);
 }
 
 .metric-card {
-  height: 82px;
+  height: 100%;
+  min-height: 0;
   display: grid;
   place-items: center;
   border: 1px solid rgba(47, 211, 255, 0.68);
@@ -316,13 +332,13 @@ input {
 }
 
 .metric-card strong {
-  font-size: 21px;
+  font-size: 23px;
   font-weight: 600;
 }
 
 .metric-card span {
   color: #afefff;
-  font-size: 12px;
+  font-size: 13px;
 }
 
 .metric-card.warning {
@@ -339,25 +355,31 @@ input {
 
 .right-column {
   display: grid;
-  align-content: center;
-  gap: 62px;
+  grid-template-rows: repeat(2, 246px);
+  align-content: start;
+  gap: 54px;
+  width: 100%;
+  min-height: 0;
+  padding-top: 14vh;
 }
 
 .control-section h2 {
   margin: 0 0 14px;
   color: #48dcff;
-  font-size: 14px;
+  font-size: 15px;
   font-weight: 500;
 }
 
 .control-grid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(154px, 1fr));
-  gap: 14px 18px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  height: calc(100% - 33px);
 }
 
 .control-card {
-  height: 62px;
+  height: 100%;
+  min-height: 0;
   display: grid;
   place-items: center;
   border: 1px solid rgba(0, 225, 245, 0.75);
@@ -370,12 +392,12 @@ input {
 
 .control-card span {
   color: #7eeaff;
-  font-size: 12px;
+  font-size: 13px;
 }
 
 .control-card strong {
   color: #e8fbff;
-  font-size: 18px;
+  font-size: 20px;
   font-weight: 500;
 }
 
@@ -389,9 +411,17 @@ input {
 
 @media (max-width: 1250px) {
   .dashboard-screen {
-    grid-template-columns: 292px minmax(360px, 1fr) 360px;
     column-gap: 12px;
     padding-inline: 16px;
+  }
+
+  .center-stage {
+    grid-template-rows: minmax(240px, 32vh) 100px 100px;
+  }
+
+  .furnace-frame img {
+    width: min(112%, 570px);
+    max-height: 360px;
   }
 
   .control-grid {

@@ -3,3 +3,4 @@ backend/*.sqlite3
 frontend/dist/
 frontend/node_modules/
 frontend/tsconfig.tsbuildinfo
+.netlify/
