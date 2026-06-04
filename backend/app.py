@@ -1,20 +1,31 @@
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
 import time
+from copy import deepcopy
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
+from urllib import error, request
 
-from flask import Flask, jsonify, request
+from flask import Flask, jsonify, request as flask_request
 
 
 BASE_DIR = Path(__file__).resolve().parent
+PROJECT_DIR = BASE_DIR.parent
 DB_PATH = BASE_DIR / "aluminum_furnace_demo.sqlite3"
+ENV_PATH = BASE_DIR / ".env.local"
+DEEPSEEK_BASE_URL = "https://api.deepseek.com/chat/completions"
+DEEPSEEK_MODEL = "deepseek-v4-flash"
+CHART_INTERVAL_MINUTES = 20
+CHART_POINTS = 6
 
 
 def create_app() -> Flask:
     app = Flask(__name__)
+    load_local_env()
     init_database()
 
     @app.after_request
@@ -26,7 +37,7 @@ def create_app() -> Flask:
 
     @app.post("/api/login")
     def login():
-        payload = request.get_json(silent=True) or {}
+        payload = flask_request.get_json(silent=True) or {}
         username = str(payload.get("username", "")).strip()
         password = str(payload.get("password", ""))
 
@@ -53,10 +64,30 @@ def create_app() -> Flask:
             return jsonify({"message": "No dashboard snapshots found"}), 500
 
         frame = int(time.time() / 2) % len(snapshots)
-        return jsonify(snapshots[frame])
+        return jsonify(attach_current_time(snapshots[frame]))
+
+    @app.post("/api/chat")
+    def chat():
+        payload = flask_request.get_json(silent=True) or {}
+        question = str(payload.get("message", "")).strip()
+
+        if not question:
+            return jsonify({"message": "请输入问题"}), 400
+
+        api_key = os.environ.get("DEEPSEEK_API_KEY", "").strip()
+        if not api_key:
+            return jsonify({"message": "DeepSeek API Key 未配置"}), 500
+
+        try:
+            answer = ask_deepseek(question, api_key)
+        except RuntimeError as exc:
+            return jsonify({"message": str(exc)}), 502
+
+        return jsonify({"answer": answer})
 
     @app.route("/api/login", methods=["OPTIONS"])
     @app.route("/api/dashboard", methods=["OPTIONS"])
+    @app.route("/api/chat", methods=["OPTIONS"])
     def options():
         return ("", 204)
 
@@ -67,6 +98,22 @@ def get_connection() -> sqlite3.Connection:
     conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row
     return conn
+
+
+def load_local_env() -> None:
+    if not ENV_PATH.exists():
+        return
+
+    for line in ENV_PATH.read_text(encoding="utf-8").splitlines():
+        raw = line.strip()
+        if not raw or raw.startswith("#") or "=" not in raw:
+            continue
+
+        key, value = raw.split("=", 1)
+        key = key.strip()
+        value = value.strip().strip('"').strip("'")
+        if key and key not in os.environ:
+            os.environ[key] = value
 
 
 def init_database() -> None:
@@ -102,15 +149,89 @@ def init_database() -> None:
             "SELECT COUNT(*) AS total FROM dashboard_snapshots"
         ).fetchone()["total"]
         if frame_count == 0:
-            for index, payload in enumerate(build_snapshots()):
+            for index, payload in enumerate(build_snapshot_templates()):
                 conn.execute(
                     "INSERT INTO dashboard_snapshots (frame_index, payload) VALUES (?, ?)",
                     (index, json.dumps(payload, ensure_ascii=False)),
                 )
 
 
-def build_snapshots() -> list[dict[str, Any]]:
-    times = ["20:25", "20:45", "21:05", "21:25", "21:45", "22:05"]
+def ask_deepseek(question: str, api_key: str) -> str:
+    knowledge = build_project_knowledge()
+    system_prompt = (
+        "你是这个铝熔炼炉智能控制系统演示项目的前后端助手。"
+        "请只基于给定项目知识和页面场景回答，优先回答页面结构、数据流、接口、样式、部署和功能实现。"
+        "如果用户的问题超出当前项目知识，请明确说明你是根据现有代码推断。"
+        "\n\n项目知识如下：\n"
+        f"{knowledge}"
+    )
+
+    payload = {
+        "model": DEEPSEEK_MODEL,
+        "messages": [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": question},
+        ],
+        "temperature": 0.2,
+        "max_tokens": 700,
+    }
+
+    body = json.dumps(payload).encode("utf-8")
+    req = request.Request(
+        DEEPSEEK_BASE_URL,
+        data=body,
+        headers={
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {api_key}",
+        },
+        method="POST",
+    )
+
+    try:
+        with request.urlopen(req, timeout=45) as response:
+            result = json.loads(response.read().decode("utf-8"))
+    except error.HTTPError as exc:
+        detail = exc.read().decode("utf-8", errors="ignore")
+        raise RuntimeError(f"DeepSeek 调用失败: HTTP {exc.code} {detail}") from exc
+    except error.URLError as exc:
+        raise RuntimeError(f"DeepSeek 网络连接失败: {exc.reason}") from exc
+
+    choices = result.get("choices") or []
+    if not choices:
+        raise RuntimeError("DeepSeek 未返回可用回答")
+
+    message = choices[0].get("message") or {}
+    content = str(message.get("content", "")).strip()
+    if not content:
+        raise RuntimeError("DeepSeek 返回了空内容")
+
+    return content
+
+
+def build_project_knowledge() -> str:
+    context_files = [
+        ("后端入口", PROJECT_DIR / "backend" / "app.py"),
+        ("前端页面", PROJECT_DIR / "frontend" / "src" / "App.vue"),
+        ("前端接口层", PROJECT_DIR / "frontend" / "src" / "api.ts"),
+        ("前端样式", PROJECT_DIR / "frontend" / "src" / "style.css"),
+        ("演示数据", PROJECT_DIR / "frontend" / "src" / "demoData.ts"),
+        ("类型定义", PROJECT_DIR / "frontend" / "src" / "types.ts"),
+    ]
+
+    chunks: list[str] = []
+    for label, path in context_files:
+        if not path.exists():
+            continue
+
+        text = path.read_text(encoding="utf-8", errors="ignore")
+        if len(text) > 6000:
+            text = text[:6000] + "\n...<truncated>"
+        chunks.append(f"[{label}] {path.name}\n{text}")
+
+    return "\n\n".join(chunks)
+
+
+def build_snapshot_templates() -> list[dict[str, Any]]:
     base_frames = [
         {
             "melt": 738.82,
@@ -163,10 +284,10 @@ def build_snapshots() -> list[dict[str, Any]]:
     ]
 
     snapshots: list[dict[str, Any]] = []
-    for index, frame in enumerate(base_frames):
+    for frame in base_frames:
         snapshots.append(
             {
-                "timestamp": f"2026-05-11 21:{25 + index * 2:02d}:00",
+                "timestamp": "",
                 "systemStatus": "自动运行",
                 "temperatures": [
                     {"name": "熔炼温度", "value": frame["melt"], "unit": "℃", "level": "warning"},
@@ -197,29 +318,52 @@ def build_snapshots() -> list[dict[str, Any]]:
                 "charts": [
                     {
                         "title": "铝液温度",
-                        "max": 744 + index * 2,
-                        "min": 710 + index,
-                        "labels": times,
+                        "max": max(frame["curveA"]),
+                        "min": min(frame["curveA"]),
+                        "labels": [],
                         "values": frame["curveA"],
                     },
                     {
                         "title": "炉气温度",
-                        "max": 729 - index,
-                        "min": 534 + index * 4,
-                        "labels": times,
+                        "max": max(frame["curveB"]),
+                        "min": min(frame["curveB"]),
+                        "labels": [],
                         "values": frame["curveB"],
                     },
                     {
                         "title": "排气温度",
-                        "max": 719 + index,
-                        "min": 713 - index,
-                        "labels": times,
+                        "max": max(frame["curveC"]),
+                        "min": min(frame["curveC"]),
+                        "labels": [],
                         "values": frame["curveC"],
                     },
                 ],
             }
         )
     return snapshots
+
+
+def attach_current_time(snapshot: dict[str, Any]) -> dict[str, Any]:
+    now = datetime.now()
+    labels = build_rolling_labels(now)
+    payload = deepcopy(snapshot)
+    payload["timestamp"] = now.strftime("%Y-%m-%d %H:%M:%S")
+
+    for chart in payload.get("charts", []):
+        chart["labels"] = labels
+
+    return payload
+
+
+def build_rolling_labels(now: datetime) -> list[str]:
+    labels: list[str] = []
+
+    for index in range(CHART_POINTS - 1, -1, -1):
+        point = now - timedelta(minutes=CHART_INTERVAL_MINUTES * index)
+        point = point.replace(second=0, microsecond=0)
+        labels.append(point.strftime("%H:%M"))
+
+    return labels
 
 
 app = create_app()

@@ -1,16 +1,33 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
-import { fetchDashboard, login } from './api'
+import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
+import { askAssistant, fetchDashboard, login } from './api'
 import TrendPanel from './TrendPanel.vue'
 import type { DashboardData, Metric } from './types'
+
+interface ChatMessage {
+  id: number
+  role: 'assistant' | 'user'
+  content: string
+}
 
 const username = ref('admin')
 const password = ref('admin123')
 const loginError = ref('')
 const isLoading = ref(false)
-const isAuthenticated = ref(localStorage.getItem('furnace-auth') === '1')
+const isAuthenticated = ref(false)
 const dashboard = ref<DashboardData | null>(null)
+const chatInput = ref('')
+const isChatLoading = ref(false)
+const chatMessages = ref<ChatMessage[]>([
+  {
+    id: 1,
+    role: 'assistant',
+    content: '你好，请直接提问。',
+  },
+])
+const chatBody = ref<HTMLElement | null>(null)
 let timer: number | undefined
+let messageId = 2
 
 const topTemperatures = computed(() => dashboard.value?.temperatures.slice(0, 3) ?? [])
 const bottomTemperatures = computed(() => dashboard.value?.temperatures.slice(3, 6) ?? [])
@@ -21,7 +38,6 @@ async function submitLogin() {
 
   try {
     await login(username.value, password.value)
-    localStorage.setItem('furnace-auth', '1')
     isAuthenticated.value = true
     await loadDashboard()
     startPolling()
@@ -43,6 +59,45 @@ function startPolling() {
 
 function formatMetric(metric: Metric) {
   return Number.isInteger(metric.value) ? metric.value.toFixed(0) : metric.value.toFixed(2)
+}
+
+async function submitChat() {
+  const content = chatInput.value.trim()
+  if (!content || isChatLoading.value) return
+
+  chatMessages.value.push({
+    id: messageId++,
+    role: 'user',
+    content,
+  })
+  chatInput.value = ''
+  isChatLoading.value = true
+  await scrollChatToBottom()
+
+  try {
+    const answer = await askAssistant(content)
+    chatMessages.value.push({
+      id: messageId++,
+      role: 'assistant',
+      content: answer,
+    })
+  } catch (error) {
+    chatMessages.value.push({
+      id: messageId++,
+      role: 'assistant',
+      content: error instanceof Error ? error.message : '问答服务暂时不可用',
+    })
+  } finally {
+    isChatLoading.value = false
+    await scrollChatToBottom()
+  }
+}
+
+async function scrollChatToBottom() {
+  await nextTick()
+  if (chatBody.value) {
+    chatBody.value.scrollTop = chatBody.value.scrollHeight
+  }
 }
 
 onMounted(async () => {
@@ -131,7 +186,11 @@ onUnmounted(() => {
           <section class="control-section">
             <h2>控制变量实际值</h2>
             <div class="control-grid">
-              <article v-for="metric in dashboard.controlActuals" :key="metric.name" class="control-card">
+              <article
+                v-for="metric in dashboard.controlActuals"
+                :key="metric.name"
+                class="control-card"
+              >
                 <span>{{ metric.name }}</span>
                 <strong>{{ formatMetric(metric) }}</strong>
               </article>
@@ -140,7 +199,11 @@ onUnmounted(() => {
           <section class="control-section">
             <h2>控制变量建议值</h2>
             <div class="control-grid">
-              <article v-for="metric in dashboard.controlSuggestions" :key="metric.name" class="control-card">
+              <article
+                v-for="metric in dashboard.controlSuggestions"
+                :key="metric.name"
+                class="control-card"
+              >
                 <span>{{ metric.name }}</span>
                 <strong>{{ formatMetric(metric) }}</strong>
               </article>
@@ -150,6 +213,37 @@ onUnmounted(() => {
 
         <footer class="dashboard-footer">{{ dashboard.timestamp }}</footer>
       </template>
+
+      <section class="chat-dock">
+        <header class="chat-header">
+          <div>
+            <strong>系统助手</strong>
+          </div>
+        </header>
+        <div ref="chatBody" class="chat-body">
+          <article
+            v-for="message in chatMessages"
+            :key="message.id"
+            class="chat-message"
+            :class="message.role"
+          >
+            <span class="chat-role">{{ message.role === 'assistant' ? '助手' : '你' }}</span>
+            <p>{{ message.content }}</p>
+          </article>
+          <article v-if="isChatLoading" class="chat-message assistant">
+            <span class="chat-role">助手</span>
+            <p>正在回答...</p>
+          </article>
+        </div>
+        <form class="chat-form" @submit.prevent="submitChat">
+          <input
+            v-model="chatInput"
+            :disabled="isChatLoading"
+            placeholder="比如：这个页面的温度数据来自哪里？"
+          />
+          <button :disabled="isChatLoading || !chatInput.trim()" type="submit">发送</button>
+        </form>
+      </section>
     </section>
   </main>
 </template>

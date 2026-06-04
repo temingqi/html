@@ -12,7 +12,7 @@ export async function login(username: string, password: string): Promise<void> {
   const response = await fetch('/api/login', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ username, password })
+    body: JSON.stringify({ username, password }),
   })
 
   if (!response.ok) {
@@ -31,4 +31,19 @@ export async function fetchDashboard(): Promise<DashboardData> {
   }
 
   return response.json()
+}
+
+export async function askAssistant(message: string): Promise<string> {
+  const response = await fetch('/api/chat', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ message }),
+  })
+
+  const payload = (await response.json()) as { answer?: string; message?: string }
+  if (!response.ok || !payload.answer) {
+    throw new Error(payload.message ?? '问答服务暂时不可用')
+  }
+
+  return payload.answer
 }
